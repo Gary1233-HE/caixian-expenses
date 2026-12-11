@@ -389,6 +389,41 @@
 
   .loading-row{text-align:center;padding:24px;color:var(--ink-soft);font-size:13px;}
 
+  /* 付款方式 / 員工 */
+  .record-pay{
+    font-size:10.5px;padding:2px 7px;border-radius:5px;
+    background:#EEF1F4;color:var(--ink-soft);
+  }
+  .record-pay.cash{background:#FFF3E0;color:#A35A12;}
+  .record-pay.transfer{background:#E7EEF8;color:#2A5285;}
+  .record-staff{
+    font-size:10.5px;padding:2px 7px;border-radius:5px;
+    background:var(--accent-soft);color:var(--accent);font-weight:700;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]) .record-pay{background:#2A2F36;}
+    :root:not([data-theme="light"]) .record-pay.cash{background:#3A2E1E;color:#E0A86A;}
+    :root:not([data-theme="light"]) .record-pay.transfer{background:#22303F;color:#8DB4E2;}
+  }
+  .pay-split{
+    display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;
+  }
+  .pay-split .ps{
+    flex:1;min-width:92px;border:1px solid var(--line);border-radius:9px;
+    padding:9px 11px;
+  }
+  .pay-split .ps .k{font-size:11px;color:var(--ink-soft);margin-bottom:3px;}
+  .pay-split .ps .v{font-family:'Space Mono',monospace;font-weight:700;font-size:15px;}
+  .pay-split .ps.untag{border-style:dashed;}
+  .pay-split .ps.untag .v{color:var(--warn);}
+  .staff-row{
+    display:flex;justify-content:space-between;align-items:center;gap:10px;
+    padding:11px 14px;border:1px solid var(--line);border-radius:10px;
+  }
+  .staff-row .n{font-size:14px;font-weight:500;}
+  .staff-row .c{font-size:11.5px;color:var(--ink-soft);margin-left:7px;font-weight:400;}
+  .staff-row .a{font-family:'Space Mono',monospace;font-weight:700;font-size:15px;}
+
   /* Bulk paste */
   .bulk-textarea{
     width:100%;min-height:160px;padding:11px 12px;
@@ -489,6 +524,7 @@
       <div class="total-label">本月總支出</div>
       <div class="total-amount mono"><sup>NT$</sup><span id="totalAmount">0</span></div>
       <div class="total-meta" id="totalMeta">尚無記錄</div>
+      <div class="pay-split" id="paySplit"></div>
     </div>
 
     <div class="section-title">
@@ -497,6 +533,11 @@
     </div>
     <div class="cat-list" id="catList"></div>
 
+    <div class="section-title" id="staffSectTitle" style="display:none;">
+      <span>依員工</span>
+    </div>
+    <div class="cat-list" id="staffSplitList"></div>
+
     <div class="section-title">
       <span>明細</span>
       <span><span class="link-btn" id="bulkPasteBtn">批次貼上</span><span style="color:var(--line);margin:0 8px;">|</span><span class="link-btn" id="manageTplBtn">管理範本</span></span>
@@ -504,6 +545,13 @@
     <div class="search-bar">
       <input type="text" class="search-input" id="searchInput" placeholder="搜尋備註、分類、輸入者…">
       <select class="filter-select" id="filterCat"><option value="">所有分類</option></select>
+      <select class="filter-select" id="filterPay">
+        <option value="">付款不限</option>
+        <option value="cash">現金</option>
+        <option value="transfer">轉帳</option>
+        <option value="none">未標示</option>
+      </select>
+      <select class="filter-select" id="filterStaff"><option value="">員工不限</option></select>
     </div>
     <div class="record-list" id="recordList"><div class="loading-row">載入中…</div></div>
   </div>
@@ -684,6 +732,16 @@
     </div>
 
     <div class="field">
+      <label>付款方式</label>
+      <div class="chip-row" id="paySelectRow"></div>
+    </div>
+
+    <div class="field">
+      <label>員工（選填）</label>
+      <div class="chip-row" id="staffSelectRow"></div>
+    </div>
+
+    <div class="field">
       <label>備註（選填）</label>
       <input type="text" id="noteInput" placeholder="例如：冷藏倉電費、臨時搬運工資">
     </div>
@@ -704,7 +762,8 @@
       <span class="sheet-close" data-close="catOverlay">×</span>
     </div>
     <div class="hint" style="margin-bottom:12px;">
-      右欄可設定每月預算（留白＝不設定）。當月該分類超過預算時，會在「本月」頁標紅提醒。
+      中欄設定每月預算（留白＝不設定），超支時「本月」頁會標紅。<br>
+      右欄是該分類的預設付款方式，新增支出選到這個分類時會自動帶入，單筆仍可改。
     </div>
     <div id="manageCatList"></div>
     <div class="btn-row">
@@ -813,16 +872,28 @@ let monthsToShow = 6;
 let searchText = "";
 let filterCatId = "";
 
+const PAY_METHODS = [
+  { id:'cash',     name:'現金' },
+  { id:'transfer', name:'轉帳' }
+];
+const payLabel = p => (PAY_METHODS.find(x=>x.id===p)||{}).name || '';
+
+let staffList = [];
+let selectedPay = 'cash';
+let selectedStaffId = '';
+let filterPay = '';
+let filterStaff = '';
+
 const DEFAULT_CATEGORIES = [
   { id:"cat_purchase",  name:"進貨成本",          budget:null },
-  { id:"cat_labor",     name:"人事成本",          budget:null },
+  { id:"cat_labor",     name:"人事成本",          budget:null, pay:"transfer" },
   { id:"cat_transport", name:"運輸/物流成本",     budget:null },
   { id:"cat_venue",     name:"場地與設備成本",    budget:null },
   { id:"cat_packaging", name:"包材與耗材",        budget:null },
   { id:"cat_loss",      name:"損耗",              budget:null },
   { id:"cat_market",    name:"市場/交易相關費用", budget:null },
   { id:"cat_marketing", name:"行銷與客戶開發",    budget:null },
-  { id:"cat_admin",     name:"行政與其他固定支出", budget:null }
+  { id:"cat_admin",     name:"行政與其他固定支出", budget:null, pay:"transfer" }
 ];
 
 // ===== Utils =====
@@ -843,6 +914,29 @@ function showToast(msg){
   setTimeout(()=>t.classList.remove('show'),2200);
 }
 const catName = id => (categories.find(c=>c.id===id)||{}).name || "未分類";
+const catPay = id => {
+  const c = categories.find(c=>c.id===id);
+  return (c && c.pay) ? c.pay : 'cash';
+};
+const matchStaff = name => {
+  if(!name) return '';
+  const n = String(name).trim();
+  if(!n) return '';
+  let s = staffList.find(x=>x.name && x.name.trim()===n);
+  if(!s) s = staffList.find(x=>x.name && x.name.trim() && (n.includes(x.name.trim()) || x.name.trim().includes(n)));
+  return s ? s.id : '';
+};
+const staffName = id => {
+  if(!id) return '';
+  const s = staffList.find(s=>s.id===id);
+  return s ? (s.name||'') : '';
+};
+function listenStaffList(){
+  onSnapshot(doc(db,'meta','payrollStaff'), snap=>{
+    staffList = snap.exists() ? (snap.data().list||[]) : [];
+    renderStaffSelectRow(); renderFilterStaffOptions(); renderMonthly();
+  });
+}
 const catBudget = id => {
   const c = categories.find(c=>c.id===id);
   return c && c.budget ? Number(c.budget) : null;
@@ -926,7 +1020,8 @@ function parseBulk(text){
     rows.push({
       include:true, name, extra, amount,
       date: rowDate, hasOwnDate,
-      categoryId: resolveCat(guessCat(headerLabel+' '+name))
+      categoryId: resolveCat(guessCat(headerLabel+' '+name)),
+      staffId: matchStaff(name)
     });
   });
 
@@ -935,6 +1030,7 @@ function parseBulk(text){
 
 // ===== Bulk paste UI =====
 let bulkRows=[], bulkSkipped=[], bulkLabel='', bulkFallbackDate=null;
+let bulkPayMethod='cash', bulkStaffId='';
 
 function runBulkParse(){
   const text = $('bulkInput').value;
@@ -942,6 +1038,8 @@ function runBulkParse(){
   const r = parseBulk(text);
   bulkRows = r.rows; bulkSkipped = r.skipped; bulkLabel = r.headerLabel;
   bulkFallbackDate = r.headerDate || todayStr();
+  bulkPayMethod = catPay(bulkRows[0] ? bulkRows[0].categoryId : null);
+  bulkStaffId = '';
   if(bulkRows.length===0){
     $('bulkResult').innerHTML = `<div class="bulk-skip">解析不到任何金額，請確認每行都有數字（例如「阿興 17357」）。</div>`;
     return;
@@ -968,6 +1066,22 @@ function renderBulkResult(){
         ).join('')}</select>
       </div>
     </div>
+    <div class="bulk-opts">
+      <div>
+        <label>付款方式（套用全部）</label>
+        <select id="bulkPay">${PAY_METHODS.map(p=>
+          `<option value="${p.id}" ${p.id===bulkPayMethod?'selected':''}>${p.name}</option>`
+        ).join('')}</select>
+      </div>
+      <div>
+        <label>員工（未自動對應的才套用）</label>
+        <select id="bulkStaff">
+          <option value="">不指定</option>
+          ${staffList.filter(s=>s.name).map(s=>
+            `<option value="${s.id}" ${s.id===bulkStaffId?'selected':''}>${s.name}</option>`).join('')}
+        </select>
+      </div>
+    </div>
     <div class="section-title" style="margin:14px 0 10px;">
       <span>解析結果</span>
       <span class="link-btn" id="bulkToggleAll">${on.length===bulkRows.length?'全部取消':'全部勾選'}</span>
@@ -976,10 +1090,11 @@ function renderBulkResult(){
       ${bulkRows.map((r,i)=>`
         <div class="bulk-row ${r.include?'':'off'}">
           <input type="checkbox" class="bulk-chk" data-i="${i}" ${r.include?'checked':''}>
-          <div class="bulk-name">${r.name}${r.extra?`<small>${r.extra}</small>`:''}${r.hasOwnDate?`<small>${r.date}</small>`:''}</div>
+          <div class="bulk-name">${r.name}${r.extra?`<small>${r.extra}</small>`:''}${r.hasOwnDate?`<small>${r.date}</small>`:''}${r.staffId?`<small style="color:var(--accent);">→ ${staffName(r.staffId)}</small>`:''}</div>
           <input type="number" class="bulk-amt" data-amt="${i}" value="${r.amount}">
         </div>`).join('')}
     </div>
+    ${on.filter(r=>r.staffId).length ? `<div class="hint" style="margin-top:-4px;">已自動對應 ${on.filter(r=>r.staffId).length} 位員工；對應不到的會套用上方選的員工。</div>` : ''}
     <div class="bulk-summary">
       <span>將新增 <b>${on.length}</b> 筆</span>
       <span>合計 <b>$${fmtMoney(total)}</b></span>
@@ -988,7 +1103,11 @@ function renderBulkResult(){
 
   $('bulkCat').addEventListener('change', e=>{
     bulkRows.forEach(r=>r.categoryId=e.target.value);
+    bulkPayMethod = catPay(e.target.value);
+    const bp = $('bulkPay'); if(bp) bp.value = bulkPayMethod;
   });
+  $('bulkPay').addEventListener('change', e=>{ bulkPayMethod = e.target.value; });
+  $('bulkStaff').addEventListener('change', e=>{ bulkStaffId = e.target.value; });
   $('bulkDate').addEventListener('change', e=>{ bulkFallbackDate = e.target.value; });
   $('bulkToggleAll').addEventListener('click', ()=>{
     const allOn = bulkRows.every(r=>r.include);
@@ -1027,6 +1146,9 @@ async function doBulkSave(){
         date: r.hasOwnDate ? r.date : bulkFallbackDate,
         note,
         categoryId: r.categoryId,
+        pay: bulkPayMethod || 'cash',
+        staffId: r.staffId || bulkStaffId || '',
+        staffName: staffName(r.staffId || bulkStaffId) || '',
         user: userName||"",
         createdAt: Date.now()
       });
@@ -1084,7 +1206,7 @@ function listenCategories(){
   onSnapshot(doc(db,"meta","categories"), snap=>{
     categories = snap.exists() ? (snap.data().list||[]) : [...DEFAULT_CATEGORIES];
     // migrate: ensure budget key exists
-    categories = categories.map(c=>({ budget:null, ...c }));
+    categories = categories.map(c=>({ budget:null, pay:'cash', ...c }));
     renderCatSelectRow(); renderManageCatList(); renderFilterCatOptions();
     renderMonthly(); renderTrend();
   });
@@ -1173,6 +1295,38 @@ function renderMonthly(){
     }).join('');
   }
 
+  // 付款方式拆分
+  const ps = { cash:0, transfer:0, none:0 };
+  cur.forEach(r=>{
+    const k = (r.pay==='cash'||r.pay==='transfer') ? r.pay : 'none';
+    ps[k] += Number(r.amount)||0;
+  });
+  const psEl = $('paySplit');
+  if(cur.length===0){
+    psEl.innerHTML = '';
+  } else {
+    psEl.innerHTML =
+      `<div class="ps"><div class="k">現金</div><div class="v">$${fmtMoney(ps.cash)}</div></div>` +
+      `<div class="ps"><div class="k">轉帳</div><div class="v">$${fmtMoney(ps.transfer)}</div></div>` +
+      (ps.none>0 ? `<div class="ps untag"><div class="k">未標示</div><div class="v">$${fmtMoney(ps.none)}</div></div>` : '');
+  }
+
+  // 依員工
+  const st = {};
+  cur.forEach(r=>{
+    if(!r.staffId) return;
+    if(!st[r.staffId]) st[r.staffId] = { amt:0, n:0, name:r.staffName || staffName(r.staffId) || '（已刪除人員）' };
+    st[r.staffId].amt += Number(r.amount)||0;
+    st[r.staffId].n++;
+  });
+  const stIds = Object.keys(st).sort((a,b)=>st[b].amt-st[a].amt);
+  $('staffSectTitle').style.display = stIds.length ? 'flex' : 'none';
+  $('staffSplitList').innerHTML = stIds.map(id=>
+    `<div class="staff-row">
+       <span><span class="n">${st[id].name}</span><span class="c">${st[id].n} 筆</span></span>
+       <span class="a">$${fmtMoney(st[id].amt)}</span>
+     </div>`).join('');
+
   renderRecordList(cur);
 }
 
@@ -1180,12 +1334,21 @@ function renderRecordList(cur){
   const list = $('recordList');
   let shown = cur;
   if(filterCatId) shown = shown.filter(r=>r.categoryId===filterCatId);
+  if(filterPay){
+    shown = shown.filter(r=>{
+      const k = (r.pay==='cash'||r.pay==='transfer') ? r.pay : 'none';
+      return k===filterPay;
+    });
+  }
+  if(filterStaff) shown = shown.filter(r=>(r.staffId||'')===filterStaff);
   if(searchText){
     const q = searchText.toLowerCase();
     shown = shown.filter(r =>
       (r.note||"").toLowerCase().includes(q) ||
       catName(r.categoryId).toLowerCase().includes(q) ||
       (r.user||"").toLowerCase().includes(q) ||
+      (r.staffName||staffName(r.staffId)||"").toLowerCase().includes(q) ||
+      (payLabel(r.pay)||"").includes(q) ||
       String(r.amount||"").includes(q)
     );
   }
@@ -1206,6 +1369,8 @@ function renderRecordList(cur){
         <div class="record-info">
           <div class="record-tags">
             <span class="record-cat">${catName(r.categoryId)}</span>
+            ${r.pay?`<span class="record-pay ${r.pay}">${payLabel(r.pay)}</span>`:'<span class="record-pay">未標示</span>'}
+            ${r.staffId?`<span class="record-staff">${r.staffName||staffName(r.staffId)||'？'}</span>`:''}
             ${r.user?`<span class="record-user">${r.user}</span>`:''}
           </div>
           <div class="record-note">${r.note || '（無備註）'}</div>
@@ -1216,6 +1381,15 @@ function renderRecordList(cur){
   list.querySelectorAll('.record-row').forEach(row=>{
     row.addEventListener('click', ()=>openEditRecord(row.dataset.id));
   });
+}
+
+function renderFilterStaffOptions(){
+  const sel = $('filterStaff');
+  if(!sel) return;
+  const keep = sel.value;
+  sel.innerHTML = `<option value="">員工不限</option>` +
+    staffList.filter(s=>s.name).map(s=>`<option value="${s.id}">${s.name}</option>`).join('');
+  sel.value = keep;
 }
 
 function renderFilterCatOptions(){
@@ -1314,9 +1488,36 @@ function renderCatSelectRow(){
     `<div class="chip ${c.id===selectedCatId?'active':''}" data-id="${c.id}">${c.name}</div>`
   ).join('');
   row.querySelectorAll('.chip').forEach(ch=>{
-    ch.addEventListener('click', ()=>{ selectedCatId=ch.dataset.id; renderCatSelectRow(); });
+    ch.addEventListener('click', ()=>{
+      selectedCatId=ch.dataset.id;
+      if(!editingRecordId){ selectedPay = catPay(selectedCatId); renderPaySelectRow(); }
+      renderCatSelectRow();
+    });
   });
 }
+function renderPaySelectRow(){
+  const row = $('paySelectRow');
+  if(!row) return;
+  row.innerHTML = PAY_METHODS.map(p=>
+    `<div class="chip ${p.id===selectedPay?'active':''}" data-pay="${p.id}">${p.name}</div>`
+  ).join('');
+  row.querySelectorAll('[data-pay]').forEach(ch=>{
+    ch.addEventListener('click', ()=>{ selectedPay=ch.dataset.pay; renderPaySelectRow(); });
+  });
+}
+function renderStaffSelectRow(){
+  const row = $('staffSelectRow');
+  if(!row) return;
+  const named = staffList.filter(s=>s.name);
+  row.innerHTML =
+    `<div class="chip ${!selectedStaffId?'active':''}" data-staff="">不指定</div>` +
+    named.map(s=>`<div class="chip ${s.id===selectedStaffId?'active':''}" data-staff="${s.id}">${s.name}</div>`).join('') +
+    (named.length?'':'<span class="hint" style="align-self:center;">人員名單在「工資」分頁的「管理人員」設定</span>');
+  row.querySelectorAll('[data-staff]').forEach(ch=>{
+    ch.addEventListener('click', ()=>{ selectedStaffId=ch.dataset.staff; renderStaffSelectRow(); });
+  });
+}
+
 function openAddRecord(){
   editingRecordId=null;
   selectedCatId = categories[0]?.id || null;
@@ -1325,7 +1526,9 @@ function openAddRecord(){
   $('deleteRecordBtn').style.display='none';
   $('quickRow').style.display='block';
   $('saveAsTplBtn').style.display='block';
-  renderCatSelectRow();
+  selectedPay = catPay(selectedCatId);
+  selectedStaffId = '';
+  renderCatSelectRow(); renderPaySelectRow(); renderStaffSelectRow();
   $('recordOverlay').classList.add('open');
 }
 function openEditRecord(id){
@@ -1336,7 +1539,9 @@ function openEditRecord(id){
   $('deleteRecordBtn').style.display='block';
   $('quickRow').style.display='none';
   $('saveAsTplBtn').style.display='none';
-  renderCatSelectRow();
+  selectedPay = (r.pay==='cash'||r.pay==='transfer') ? r.pay : catPay(r.categoryId);
+  selectedStaffId = r.staffId || '';
+  renderCatSelectRow(); renderPaySelectRow(); renderStaffSelectRow();
   $('recordOverlay').classList.add('open');
 }
 async function saveRecord(){
@@ -1348,7 +1553,12 @@ async function saveRecord(){
   if(!selectedCatId) return showToast("請選擇分類");
   if(!FIREBASE_READY) return showToast("Firebase 尚未設定，無法儲存");
 
-  const data = { amount, date, note, categoryId:selectedCatId };
+  const data = {
+    amount, date, note, categoryId:selectedCatId,
+    pay: selectedPay || 'cash',
+    staffId: selectedStaffId || '',
+    staffName: selectedStaffId ? (staffName(selectedStaffId)||'') : ''
+  };
   try{
     if(editingRecordId){
       await updateDoc(doc(db,"expenses",editingRecordId), data);
@@ -1375,7 +1585,9 @@ function copyLastRecord(){
   $('amountInput').value = last.amount;
   $('noteInput').value = last.note||'';
   selectedCatId = last.categoryId;
-  renderCatSelectRow();
+  selectedPay = (last.pay==='cash'||last.pay==='transfer') ? last.pay : catPay(last.categoryId);
+  selectedStaffId = last.staffId || '';
+  renderCatSelectRow(); renderPaySelectRow(); renderStaffSelectRow();
   showToast("已帶入上一筆");
 }
 
@@ -1439,8 +1651,19 @@ function renderManageCatList(){
     <div class="manage-row">
       <input type="text" value="${c.name}" data-name="${c.id}">
       <input type="number" placeholder="預算" value="${c.budget??''}" data-budget="${c.id}">
+      <select data-catpay="${c.id}" style="width:74px;padding:6px 4px;border:1px solid var(--line);border-radius:6px;font-size:12.5px;background:var(--bg);color:var(--ink);flex-shrink:0;">
+        <option value="cash" ${(c.pay||'cash')==='cash'?'selected':''}>現金</option>
+        <option value="transfer" ${c.pay==='transfer'?'selected':''}>轉帳</option>
+      </select>
       <div class="icon-btn" data-delcat="${c.id}">✕</div>
     </div>`).join('');
+
+  wrap.querySelectorAll('[data-catpay]').forEach(sel=>{
+    sel.addEventListener('change', async ()=>{
+      const c = categories.find(x=>x.id===sel.dataset.catpay);
+      if(c){ c.pay = sel.value; await saveCategories(); showToast("預設付款方式已更新"); }
+    });
+  });
 
   wrap.querySelectorAll('[data-name]').forEach(inp=>{
     inp.addEventListener('change', async ()=>{
@@ -1470,7 +1693,7 @@ function renderManageCatList(){
 async function addNewCategory(){
   const name = prompt("新分類名稱：");
   if(!name || !name.trim()) return;
-  categories.push({ id:"cat_"+Date.now(), name:name.trim(), budget:null });
+  categories.push({ id:"cat_"+Date.now(), name:name.trim(), budget:null, pay:'cash' });
   await saveCategories(); showToast("已新增分類");
 }
 
@@ -1498,9 +1721,11 @@ function buildExportData(){
 function exportCSV(){
   const { label, rows } = buildExportData();
   if(rows.length===0) return showToast("該期間沒有記錄");
-  const head = ["日期","分類","金額","備註","輸入者"];
+  const head = ["日期","分類","付款方式","員工","金額","備註","輸入者"];
   const body = [...rows].sort((a,b)=>a.date.localeCompare(b.date))
-    .map(r=>[r.date, catName(r.categoryId), r.amount, (r.note||'').replace(/"/g,'""'), r.user||'']);
+    .map(r=>[r.date, catName(r.categoryId), payLabel(r.pay)||'未標示',
+             r.staffName||staffName(r.staffId)||'', r.amount,
+             (r.note||'').replace(/"/g,'""'), r.user||'']);
   const csv = "\uFEFF" + [head, ...body].map(row=>
     row.map(c=>`"${String(c)}"`).join(',')
   ).join('\r\n');
@@ -1542,6 +1767,34 @@ function exportXLSX(){
       prv>0 ? (cur-prv)/prv : "", (bud&&!d.isYear)?bud:"", budStatus
     ]);
   });
+  // 付款方式小計
+  const pTot = { cash:0, transfer:0, none:0 };
+  d.rows.forEach(r=>{
+    const k = (r.pay==='cash'||r.pay==='transfer') ? r.pay : 'none';
+    pTot[k] += Number(r.amount)||0;
+  });
+  ov.push([]);
+  ov.push(["付款方式","金額","佔比"]);
+  ov.push(["現金",   pTot.cash,     total>0?pTot.cash/total:0]);
+  ov.push(["轉帳",   pTot.transfer, total>0?pTot.transfer/total:0]);
+  if(pTot.none>0) ov.push(["未標示", pTot.none, total>0?pTot.none/total:0]);
+
+  // 員工小計
+  const sTot = {};
+  d.rows.forEach(r=>{
+    if(!r.staffId) return;
+    const nm = r.staffName || staffName(r.staffId) || '（已刪除人員）';
+    if(!sTot[nm]) sTot[nm] = { amt:0, n:0 };
+    sTot[nm].amt += Number(r.amount)||0;
+    sTot[nm].n++;
+  });
+  const sNames = Object.keys(sTot).sort((a,b)=>sTot[b].amt-sTot[a].amt);
+  if(sNames.length){
+    ov.push([]);
+    ov.push(["員工","金額","筆數"]);
+    sNames.forEach(nm=>ov.push([nm, sTot[nm].amt, sTot[nm].n]));
+  }
+
   const ws1 = XLSX.utils.aoa_to_sheet(ov);
   ws1['!cols'] = [{wch:22},{wch:14},{wch:10},{wch:16},{wch:14},{wch:10},{wch:12},{wch:16}];
   applyNumFmt(ws1, ov.length, [1,3,4,6], '#,##0');
@@ -1551,15 +1804,17 @@ function exportXLSX(){
   XLSX.utils.book_append_sheet(wb, ws1, "總覽");
 
   // --- Sheet 2: 明細 ---
-  const det = [["日期","分類","金額","備註","輸入者"]];
+  const det = [["日期","分類","付款方式","員工","金額","備註","輸入者"]];
   [...d.rows].sort((a,b)=>a.date.localeCompare(b.date)).forEach(r=>{
-    det.push([r.date, catName(r.categoryId), Number(r.amount)||0, r.note||"", r.user||""]);
+    det.push([r.date, catName(r.categoryId), payLabel(r.pay)||"未標示",
+              r.staffName||staffName(r.staffId)||"", Number(r.amount)||0,
+              r.note||"", r.user||""]);
   });
   det.push([]);
-  det.push(["合計","",total,"",""]);
+  det.push(["合計","","","",total,"",""]);
   const ws2 = XLSX.utils.aoa_to_sheet(det);
-  ws2['!cols'] = [{wch:12},{wch:22},{wch:13},{wch:34},{wch:12}];
-  applyNumFmt(ws2, det.length, [2], '#,##0');
+  ws2['!cols'] = [{wch:12},{wch:22},{wch:11},{wch:12},{wch:13},{wch:34},{wch:12}];
+  applyNumFmt(ws2, det.length, [4], '#,##0');
   XLSX.utils.book_append_sheet(wb, ws2, "明細");
 
   // --- Sheet 3: 月度彙總（整年才有意義） ---
@@ -1702,6 +1957,12 @@ $('searchInput').addEventListener('input', e=>{
 });
 $('filterCat').addEventListener('change', e=>{
   filterCatId = e.target.value; renderMonthly();
+});
+$('filterPay').addEventListener('change', e=>{
+  filterPay = e.target.value; renderMonthly();
+});
+$('filterStaff').addEventListener('change', e=>{
+  filterStaff = e.target.value; renderMonthly();
 });
 
 document.querySelectorAll('#exportScopeRow .chip').forEach(ch=>{
@@ -1980,7 +2241,9 @@ const Payroll = (function(){
       batch.set(doc(db,'payroll',key), rec);
       batch.set(doc(db,'expenses','pay_'+key), {
         amount: pay, date: lastDay(ym), note: '薪資 · '+st.name,
-        categoryId: lab, user: userName||'', createdAt: Date.now(), payrollKey: key
+        categoryId: lab, pay: catPay(lab),
+        staffId: st.id, staffName: st.name,
+        user: userName||'', createdAt: Date.now(), payrollKey: key
       });
       await batch.commit();
       showToast(`已存入 ${st.name} ${money(pay)}，並寫入人事成本`);
@@ -2100,6 +2363,7 @@ const Payroll = (function(){
   }catch(e){}
   categories = [...DEFAULT_CATEGORIES];
   renderCatSelectRow(); renderManageCatList(); renderFilterCatOptions();
+  renderPaySelectRow(); renderStaffSelectRow(); renderFilterStaffOptions();
   $('monthLabel').textContent = fmtMonth(currentDate);
   $('monthLabel2').textContent = fmtMonth(currentDate);
   $('exportMonth').value = fmtMonth(currentDate);
@@ -2115,7 +2379,7 @@ const Payroll = (function(){
     await ensureDoc(["meta","categories"], { list: DEFAULT_CATEGORIES });
     await ensureDoc(["meta","templates"],  { list: [] });
     await ensureDoc(["meta","payrollStaff"], { list: [] });
-    listenCategories(); listenTemplates(); listenRecords(); Payroll.listen();
+    listenCategories(); listenTemplates(); listenRecords(); listenStaffList(); Payroll.listen();
   }catch(e){
     console.error(e);
     showToast("連線失敗："+(e.code||e.message));
