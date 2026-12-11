@@ -415,6 +415,10 @@
   .pay-split .ps .k{font-size:11px;color:var(--ink-soft);margin-bottom:3px;}
   .pay-split .ps .v{font-family:'Space Mono',monospace;font-weight:700;font-size:15px;}
   .pay-split .ps.untag{border-style:dashed;}
+  .pay-split .ps.owe .v{color:#A35A12;}
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]) .pay-split .ps.owe .v{color:#E0A86A;}
+  }
   .pay-split .ps.untag .v{color:var(--warn);}
   .staff-row{
     display:flex;justify-content:space-between;align-items:center;gap:10px;
@@ -549,6 +553,7 @@
         <option value="">付款不限</option>
         <option value="cash">現金</option>
         <option value="transfer">轉帳</option>
+        <option value="unpaid">記帳</option>
         <option value="none">未標示</option>
       </select>
       <select class="filter-select" id="filterStaff"><option value="">員工不限</option></select>
@@ -874,8 +879,10 @@ let filterCatId = "";
 
 const PAY_METHODS = [
   { id:'cash',     name:'現金' },
-  { id:'transfer', name:'轉帳' }
+  { id:'transfer', name:'轉帳' },
+  { id:'unpaid',   name:'記帳' }
 ];
+const PAY_IDS = PAY_METHODS.map(p=>p.id);
 const payLabel = p => (PAY_METHODS.find(x=>x.id===p)||{}).name || '';
 
 let staffList = [];
@@ -1296,18 +1303,14 @@ function renderMonthly(){
   }
 
   // 付款方式拆分
-  const ps = { cash:0, transfer:0, none:0 };
-  cur.forEach(r=>{
-    const k = (r.pay==='cash'||r.pay==='transfer') ? r.pay : 'none';
-    ps[k] += Number(r.amount)||0;
-  });
+  const ps = paySplitOf(cur);
   const psEl = $('paySplit');
   if(cur.length===0){
     psEl.innerHTML = '';
   } else {
     psEl.innerHTML =
-      `<div class="ps"><div class="k">現金</div><div class="v">$${fmtMoney(ps.cash)}</div></div>` +
-      `<div class="ps"><div class="k">轉帳</div><div class="v">$${fmtMoney(ps.transfer)}</div></div>` +
+      PAY_METHODS.filter(p=>ps[p.id]>0 || p.id!=='unpaid')
+        .map(p=>`<div class="ps${p.id==='unpaid'?' owe':''}"><div class="k">${p.name}</div><div class="v">$${fmtMoney(ps[p.id])}</div></div>`).join('') +
       (ps.none>0 ? `<div class="ps untag"><div class="k">未標示</div><div class="v">$${fmtMoney(ps.none)}</div></div>` : '');
   }
 
@@ -1330,13 +1333,23 @@ function renderMonthly(){
   renderRecordList(cur);
 }
 
+function paySplitOf(arr){
+  const ps = { none:0 };
+  PAY_IDS.forEach(k=>ps[k]=0);
+  arr.forEach(r=>{
+    const k = PAY_IDS.includes(r.pay) ? r.pay : 'none';
+    ps[k] += Number(r.amount)||0;
+  });
+  return ps;
+}
+
 function renderRecordList(cur){
   const list = $('recordList');
   let shown = cur;
   if(filterCatId) shown = shown.filter(r=>r.categoryId===filterCatId);
   if(filterPay){
     shown = shown.filter(r=>{
-      const k = (r.pay==='cash'||r.pay==='transfer') ? r.pay : 'none';
+      const k = PAY_IDS.includes(r.pay) ? r.pay : 'none';
       return k===filterPay;
     });
   }
@@ -1539,7 +1552,7 @@ function openEditRecord(id){
   $('deleteRecordBtn').style.display='block';
   $('quickRow').style.display='none';
   $('saveAsTplBtn').style.display='none';
-  selectedPay = (r.pay==='cash'||r.pay==='transfer') ? r.pay : catPay(r.categoryId);
+  selectedPay = PAY_IDS.includes(r.pay) ? r.pay : catPay(r.categoryId);
   selectedStaffId = r.staffId || '';
   renderCatSelectRow(); renderPaySelectRow(); renderStaffSelectRow();
   $('recordOverlay').classList.add('open');
@@ -1585,7 +1598,7 @@ function copyLastRecord(){
   $('amountInput').value = last.amount;
   $('noteInput').value = last.note||'';
   selectedCatId = last.categoryId;
-  selectedPay = (last.pay==='cash'||last.pay==='transfer') ? last.pay : catPay(last.categoryId);
+  selectedPay = PAY_IDS.includes(last.pay) ? last.pay : catPay(last.categoryId);
   selectedStaffId = last.staffId || '';
   renderCatSelectRow(); renderPaySelectRow(); renderStaffSelectRow();
   showToast("已帶入上一筆");
@@ -1652,8 +1665,7 @@ function renderManageCatList(){
       <input type="text" value="${c.name}" data-name="${c.id}">
       <input type="number" placeholder="預算" value="${c.budget??''}" data-budget="${c.id}">
       <select data-catpay="${c.id}" style="width:74px;padding:6px 4px;border:1px solid var(--line);border-radius:6px;font-size:12.5px;background:var(--bg);color:var(--ink);flex-shrink:0;">
-        <option value="cash" ${(c.pay||'cash')==='cash'?'selected':''}>現金</option>
-        <option value="transfer" ${c.pay==='transfer'?'selected':''}>轉帳</option>
+        ${PAY_METHODS.map(p=>`<option value="${p.id}" ${(c.pay||'cash')===p.id?'selected':''}>${p.name}</option>`).join('')}
       </select>
       <div class="icon-btn" data-delcat="${c.id}">✕</div>
     </div>`).join('');
@@ -1768,15 +1780,12 @@ function exportXLSX(){
     ]);
   });
   // 付款方式小計
-  const pTot = { cash:0, transfer:0, none:0 };
-  d.rows.forEach(r=>{
-    const k = (r.pay==='cash'||r.pay==='transfer') ? r.pay : 'none';
-    pTot[k] += Number(r.amount)||0;
-  });
+  const pTot = paySplitOf(d.rows);
   ov.push([]);
   ov.push(["付款方式","金額","佔比"]);
-  ov.push(["現金",   pTot.cash,     total>0?pTot.cash/total:0]);
-  ov.push(["轉帳",   pTot.transfer, total>0?pTot.transfer/total:0]);
+  PAY_METHODS.forEach(p=>{
+    if(pTot[p.id]>0 || p.id!=='unpaid') ov.push([p.name, pTot[p.id], total>0?pTot[p.id]/total:0]);
+  });
   if(pTot.none>0) ov.push(["未標示", pTot.none, total>0?pTot.none/total:0]);
 
   // 員工小計
