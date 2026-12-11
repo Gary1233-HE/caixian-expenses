@@ -389,6 +389,33 @@
 
   .loading-row{text-align:center;padding:24px;color:var(--ink-soft);font-size:13px;}
 
+  /* 一日一列，點開看明細 */
+  .day-group{border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;}
+  .day-head{
+    display:flex;align-items:center;gap:11px;
+    padding:12px 13px;cursor:pointer;
+    transition:background .15s;background:var(--bg);
+  }
+  .day-head:hover{background:var(--accent-soft);}
+  .day-group.open .day-head{border-bottom:1px solid var(--line);}
+  .day-date{
+    font-size:11px;color:var(--ink-soft);width:40px;flex-shrink:0;
+    line-height:1.3;text-align:center;border-right:1px solid var(--line);padding-right:11px;
+  }
+  .day-date .d{font-size:16px;font-weight:700;color:var(--ink);display:block;}
+  .day-mid{flex:1;min-width:0;}
+  .day-n{font-size:13px;color:var(--ink-soft);}
+  .day-pays{display:flex;gap:5px;flex-wrap:wrap;margin-top:3px;}
+  .day-amount{font-size:16px;font-weight:700;flex-shrink:0;}
+  .day-caret{
+    width:16px;flex-shrink:0;color:var(--ink-soft);font-size:11px;text-align:center;
+    transition:transform .18s;
+  }
+  .day-group.open .day-caret{transform:rotate(90deg);}
+  .day-body{display:none;padding:7px;background:var(--card);flex-direction:column;gap:7px;}
+  .day-group.open .day-body{display:flex;}
+  .day-body .record-row{background:var(--bg);}
+
   /* 付款方式 / 員工 */
   .record-pay{
     font-size:10.5px;padding:2px 7px;border-radius:5px;
@@ -889,6 +916,7 @@ let staffList = [];
 let selectedPay = 'cash';
 let selectedStaffId = '';
 let filterPay = '';
+let openDays = new Set();
 let filterStaff = '';
 
 const DEFAULT_CATEGORIES = [
@@ -1373,26 +1401,67 @@ function renderRecordList(cur){
     list.innerHTML = `<div class="empty-state">沒有符合條件的記錄</div>`;
     return;
   }
-  list.innerHTML = shown.map(r=>{
-    const d = new Date(r.date+"T00:00:00");
+  // 依日期分組：一日一列，點開才看每一筆
+  const byDay = new Map();
+  shown.forEach(r=>{
+    if(!byDay.has(r.date)) byDay.set(r.date, []);
+    byDay.get(r.date).push(r);
+  });
+  const days = [...byDay.keys()].sort().reverse();
+
+  // 搜尋或篩選中時全部展開（正在找東西，不該再點一次）
+  const filtering = !!(searchText || filterCatId || filterPay || filterStaff);
+  // 只有一天就直接展開
+  const autoOpen = filtering || days.length===1;
+
+  list.innerHTML = days.map(date=>{
+    const rows = byDay.get(date);
+    const d = new Date(date+"T00:00:00");
     const wd = ['日','一','二','三','四','五','六'][d.getDay()];
+    const total = rows.reduce((s,r)=>s+Number(r.amount||0),0);
+    const open = autoOpen || openDays.has(date);
+    const ps = paySplitOf(rows);
+    const tags = PAY_METHODS.filter(p=>ps[p.id]>0)
+      .map(p=>`<span class="record-pay ${p.id}">${p.name} ${fmtMoney(ps[p.id])}</span>`).join('')
+      + (ps.none>0?`<span class="record-pay">未標示 ${fmtMoney(ps.none)}</span>`:'');
     return `
-      <div class="record-row" data-id="${r.id}">
-        <div class="record-date"><span class="d">${d.getDate()}</span>週${wd}</div>
-        <div class="record-info">
-          <div class="record-tags">
-            <span class="record-cat">${catName(r.categoryId)}</span>
-            ${r.pay?`<span class="record-pay ${r.pay}">${payLabel(r.pay)}</span>`:'<span class="record-pay">未標示</span>'}
-            ${r.staffId?`<span class="record-staff">${r.staffName||staffName(r.staffId)||'？'}</span>`:''}
-            ${r.user?`<span class="record-user">${r.user}</span>`:''}
+      <div class="day-group ${open?'open':''}" data-date="${date}">
+        <div class="day-head">
+          <div class="day-date"><span class="d">${d.getDate()}</span>週${wd}</div>
+          <div class="day-mid">
+            <div class="day-n">${rows.length} 筆</div>
+            <div class="day-pays">${tags}</div>
           </div>
-          <div class="record-note">${r.note || '（無備註）'}</div>
+          <div class="day-amount mono">$${fmtMoney(total)}</div>
+          <div class="day-caret">▶</div>
         </div>
-        <div class="record-amount mono">$${fmtMoney(r.amount)}</div>
+        <div class="day-body">
+          ${rows.map(r=>`
+            <div class="record-row" data-id="${r.id}">
+              <div class="record-info">
+                <div class="record-tags">
+                  <span class="record-cat">${catName(r.categoryId)}</span>
+                  ${r.pay?`<span class="record-pay ${r.pay}">${payLabel(r.pay)}</span>`:'<span class="record-pay">未標示</span>'}
+                  ${r.staffId?`<span class="record-staff">${r.staffName||staffName(r.staffId)||'？'}</span>`:''}
+                  ${r.user?`<span class="record-user">${r.user}</span>`:''}
+                </div>
+                <div class="record-note">${r.note || '（無備註）'}</div>
+              </div>
+              <div class="record-amount mono">$${fmtMoney(r.amount)}</div>
+            </div>`).join('')}
+        </div>
       </div>`;
   }).join('');
+
+  list.querySelectorAll('.day-head').forEach(h=>{
+    h.addEventListener('click', ()=>{
+      const g = h.parentElement, date = g.dataset.date;
+      const nowOpen = g.classList.toggle('open');
+      if(nowOpen) openDays.add(date); else openDays.delete(date);
+    });
+  });
   list.querySelectorAll('.record-row').forEach(row=>{
-    row.addEventListener('click', ()=>openEditRecord(row.dataset.id));
+    row.addEventListener('click', e=>{ e.stopPropagation(); openEditRecord(row.dataset.id); });
   });
 }
 
